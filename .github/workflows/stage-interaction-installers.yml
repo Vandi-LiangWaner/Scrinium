@@ -1,0 +1,107 @@
+name: Stage Scrinium interaction installers
+on:
+  push:
+    branches: [codex/card-interaction-installers]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: Classic
+            version: 3.2.7
+            run: 48085360277
+            commit: d6e222bab47728291c62f0f47edf26301a2a2f67
+            release: 473882709
+          - edition: Stacks
+            version: 3.3.9
+            run: 48085367726
+            commit: 6247511bcf8d8d2a2ff4958ea62f4d11364a7211
+            release: 473882742
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      EDITION: ${{ matrix.edition }}
+      VERSION: ${{ matrix.version }}
+      COMMIT: ${{ matrix.commit }}
+      BUILD_RUN: ${{ matrix.run }}
+      RELEASE_ID: ${{ matrix.release }}
+    steps:
+      - name: Verify exact successful build and draft
+        run: |
+          gh run watch "$BUILD_RUN" --exit-status --interval 15
+          gh run view "$BUILD_RUN" --json headSha,status,conclusion |
+            jq -e --arg commit "$COMMIT" '.headSha == $commit and .status == "completed" and .conclusion == "success"'
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" |
+            jq -e --arg commit "$COMMIT" --arg tag "v$VERSION" '.target_commitish == $commit and .tag_name == $tag and .draft == true'
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: literature-box-windows-latest
+          path: windows
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ matrix.run }}
+          name: literature-box-macos-latest
+          path: macos
+      - name: Stage and verify Windows and macOS installers
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from shutil import copyfile
+          import hashlib
+          import os
+
+          version = os.environ["VERSION"]
+          edition = os.environ["EDITION"]
+          out = Path("installers")
+          out.mkdir()
+          title = f"Scrinium {edition}"
+          prefix = f"Scrinium-{edition}-{version}"
+          exe = [p for p in Path("windows").rglob(f"*{version}.exe") if p.name.startswith(title)]
+          setup = [p for p in exe if "setup" in p.name.lower()]
+          portable = [p for p in exe if "setup" not in p.name.lower()]
+          assert len(setup) == len(portable) == 1, (setup, portable)
+          for files, label in ((setup, "Setup"), (portable, "Portable")):
+              source = files[0]
+              assert source.stat().st_size > 1_000_000
+              with source.open("rb") as file:
+                  assert file.read(2) == b"MZ"
+              copyfile(source, out / f"{prefix}-Windows-{label}.exe")
+          dmg = [p for p in Path("macos").rglob(f"*{version}*.dmg") if p.name.startswith(title)]
+          assert len(dmg) == 1, dmg
+          with dmg[0].open("rb") as file:
+              file.seek(-512, 2)
+              assert file.read(4) == b"koly", "Invalid DMG trailer"
+          architecture = "arm64" if "arm64" in dmg[0].name else "x64"
+          copyfile(dmg[0], out / f"{prefix}-macOS-{architecture}.dmg")
+          with (out / "SHA256SUMS.txt").open("w") as checksum:
+              for file in sorted(out.iterdir()):
+                  if file.suffix == ".txt":
+                      continue
+                  with file.open("rb") as payload:
+                      digest = hashlib.file_digest(payload, "sha256").hexdigest()
+                  checksum.write(f"{digest}  {file.name}\n")
+          PY
+          cat installers/SHA256SUMS.txt
+      - name: Upload verified files to draft
+        run: |
+          TAG="v$VERSION"
+          for file in installers/*; do
+            name=$(basename "$file")
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            size=$(stat -c %s "$file")
+            gh release upload "$TAG" "$file" --clobber
+            asset=$(gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets" | jq -c --arg name "$name" '.[] | select(.name == $name)')
+            jq -e --arg digest "$digest" --argjson size "$size" '.state == "uploaded" and .size == $size and (.digest == null or .digest == $digest)' <<< "$asset"
+          done
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID" |
+            jq -e --arg commit "$COMMIT" '.draft == true and .target_commitish == $commit'
+          gh release view "$TAG" --json url,isDraft,assets
