@@ -15,13 +15,13 @@ jobs:
         include:
           - edition: Classic
             version: 3.2.7
-            run: 48085360277
-            commit: d6e222bab47728291c62f0f47edf26301a2a2f67
+            run: 48087167053
+            commit: e84d241d5bef6c8080420b548b256e1d1f8ee89f
             release: 473882709
           - edition: Stacks
             version: 3.3.9
-            run: 48085367726
-            commit: 6247511bcf8d8d2a2ff4958ea62f4d11364a7211
+            run: 48087175413
+            commit: 07c0bfe1d86ea7ef5f6d61e090128061e8b00f8b
             release: 473882742
     env:
       GH_REPO: ${{ github.repository }}
