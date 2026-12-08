@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from "./backdrop-dismiss";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export type Figure = { id: number; name: string; data: string; caption?: string };
@@ -60,6 +61,7 @@ export function FigureLightbox({ figures, selected, onSelect, onClose }: {
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const dismissBackdrop = useBackdropDismiss<HTMLDialogElement>(onClose);
   const index = figures.findIndex(figure => figure.id === selected);
   const figure = figures[index];
   useEffect(() => {
@@ -69,9 +71,7 @@ export function FigureLightbox({ figures, selected, onSelect, onClose }: {
   }, []);
   if (!figure) return null;
   const move = (offset: number) => onSelect(figures[(index + offset + figures.length) % figures.length].id);
-  return <dialog ref={dialog} className="figure-lightbox" aria-label="Figure viewer" onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }} onClick={event => {
-    if (event.target === event.currentTarget) onClose();
-  }} onKeyDown={event => {
+  return <dialog ref={dialog} className="figure-lightbox" aria-label="Figure viewer" onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }} {...dismissBackdrop} onKeyDown={event => {
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
       event.stopPropagation();

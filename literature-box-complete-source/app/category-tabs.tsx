@@ -9,21 +9,26 @@ export function restoreCategoryOrder(value: unknown): CategoryOrder {
   return Object.fromEntries(collections.map(kind => [kind, Array.isArray(source?.[kind])
     ? [...new Set(source[kind]!.filter(id => typeof id === "string"))] : []])) as CategoryOrder;
 }
-type Tab = { id: string; label: string; filter: string; count: number; category?: string };
+type Tab = { id: string; label: string; filter: string; category?: string };
+
+export function orderedCategoryTabs(categories: string[], order: string[]): Tab[] {
+  const tabs: Tab[] = [
+    ...categories.map(category => ({ id: "category:" + category.toLowerCase(), label: category,
+      filter: "category:" + category.toLowerCase(), category })),
+    { id: "all", label: "All cards", filter: "All cards" },
+    { id: "uncategorized", label: "Without category", filter: "Without category" },
+  ];
+  const rank = new Map(order.map((id, index) => [id, index]));
+  return tabs.sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+}
 
 export function CategoryTabs({ collection, categories, order, selected, total, unfiled, count, onSelect, onOrder, onDropCard, onEdit }: {
   collection: keyof CategoryOrder; categories: string[]; order: string[]; selected: string; total: number; unfiled: number;
   count: (category: string) => number; onSelect: (filter: string) => void;
   onOrder: (ids: string[]) => void; onDropCard: (id: number, category: string) => void; onEdit: () => void;
 }) {
-  const tabs: Tab[] = [
-    { id: "all", label: "All cards", filter: "All cards", count: total },
-    { id: "uncategorized", label: "Without category", filter: "Without category", count: unfiled },
-    ...categories.map(category => ({ id: `category:${category.toLowerCase()}`, label: category,
-      filter: `category:${category.toLowerCase()}`, count: count(category), category })),
-  ];
-  const rank = new Map(order.map((id, index) => [id, index]));
-  tabs.sort((a, b) => (rank.get(a.id) ?? order.length) - (rank.get(b.id) ?? order.length));
+  const tabs = orderedCategoryTabs(categories, order).map(tab => ({ ...tab,
+    count: tab.category ? count(tab.category) : tab.id === "all" ? total : unfiled }));
   const [drop, setDrop] = useState<{ id: string; after: boolean } | null>(null);
   const [announcement, setAnnouncement] = useState("");
   function move(id: string, target: string, after: boolean) {

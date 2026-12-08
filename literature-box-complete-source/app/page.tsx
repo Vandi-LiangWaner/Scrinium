@@ -7,7 +7,8 @@ import { CardLinkPicker, RichField } from "./rich-field";
 import { inlineCardIds, linkedCardId, remapInlineLinks, safeRichHtml, type LinkableCard } from "./rich-text";
 import { displayName } from "../package.json";
 import { CardDragHandle, CardThumbnails, hasCardSelection, isCardTextInteraction, isSelectingCardText } from "./card-front";
-import { CategoryTabs, emptyCategoryOrder, restoreCategoryOrder, type CategoryOrder } from "./category-tabs";
+import { useBackdropDismiss } from "./backdrop-dismiss";
+import { CategoryTabs, orderedCategoryTabs, emptyCategoryOrder, restoreCategoryOrder, type CategoryOrder } from "./category-tabs";
 
 const collectionLabels = { paper: "Papers", author: "Authors", journal: "Journals", note: "Notes" };
 type Collection = keyof typeof collectionLabels;
@@ -158,6 +159,9 @@ function LinkedCardFront({ card, onOpenCard, onClose, onFlip }: {
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [expanded, setExpanded] = useState(false);
+  const dismissBackdrop = useBackdropDismiss<HTMLDialogElement>(() => {
+    if (!dialog.current || !hasCardSelection(dialog.current)) onClose();
+  });
   const [figureId, setFigureId] = useState<number | null>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -170,7 +174,7 @@ function LinkedCardFront({ card, onOpenCard, onClose, onFlip }: {
   return <dialog ref={dialog} className="linked-card-dialog" aria-label={`Front of ${card.title}`} aria-modal="true"
     onCancel={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}
     onKeyDown={event => event.stopPropagation()}
-    onClick={event => { if (event.target === event.currentTarget && !hasCardSelection(event.currentTarget)) onClose(); }}>
+    {...dismissBackdrop}>
     <div className="linked-card-controls">
       <button type="button" className="linked-expand" aria-expanded={expanded} aria-controls={`linked-front-${card.id}`}
         onClick={() => setExpanded(value => !value)}>{expanded ? "Collapse card" : "Expand card"}</button>
@@ -362,7 +366,7 @@ function JournalSummary({ card, term }: { card: Card; term: string }) {
   )}</dl>;
 }
 
-export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:Card[];initialGroupBy?:GroupBy}={}) {
+export default function Home({initialCards,initialGroupBy="status"}:{initialCards?:Card[];initialGroupBy?:GroupBy}={}) {
   const [cards, setCards] = useState<Card[]>(()=>initialCards||seed.map((c,i)=>withCategories({...c,createdAt:1704067200000+i,keywords:Array.from(new Set([...c.keywords,...c.topics,...(c.subtopics||[])])),topics:[],subtopics:[]},cardCategories(c))));
   const deferredCards=useDeferredValue(cards);
   const [ready, setReady] = useState(false);
@@ -371,7 +375,7 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
   const deferredQuery=useDeferredValue(query);
   const [filter, setFilter] = useState("All cards");
   const [open, setOpen] = useState<Card | null>(null);
-  const [sort, setSort] = useState("project");
+  const [sort, setSort] = useState("newest");
   const [hasDraft, setHasDraft] = useState(false);
   const [position, setPosition] = useState(0);
   const [previewExpanded,setPreviewExpanded]=useState(false);
@@ -597,13 +601,24 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
       journal: [...collectionCategories.journal],
       note: [...collectionCategories.note],
     };
-    deferredCards.forEach(card => {
+    cards.forEach(card => {
       if (card.kind === "author" || card.kind === "journal" || card.kind === "note") {
         lists[card.kind].push(...cardCategories(card));
       }
     });
     return { paper: statuses, author: unique(lists.author), journal: unique(lists.journal), note: unique(lists.note) };
-  }, [statuses, collectionCategories, deferredCards]);
+  }, [statuses, collectionCategories, cards]);
+  const enteredCollection = useRef("");
+  useEffect(() => {
+    if (!ready) return;
+    const page = kind + ":" + groupBy;
+    if (enteredCollection.current === page) return;
+    enteredCollection.current = page;
+    if (kind !== "paper" || groupBy === "status") {
+      selectFilter(orderedCategoryTabs(categoryLists[kind], categoryOrder[kind])[0].filter);
+    }
+  }, [ready, kind, groupBy, categoryLists, categoryOrder, selectFilter]);
+  const dismissEditorBackdrop = useBackdropDismiss<HTMLDivElement>(closeCard);
   const openCollection = open?.kind || "paper";
   const openCategories = open && isCategoryCollection(openCollection) ? categoryLists[openCollection] : [];
   const groupValues=useMemo(()=>kind!=="paper"?[]:groupBy==="status"?statuses:groupBy==="keyword"?allTags:groupBy==="author"?allAuthors:groupBy==="project"?Array.from(new Set(kindCards.filter(c=>projectPath.every((level,i)=>c.projects[i]===level)).map(c=>c.projects[projectPath.length]).filter(Boolean))).sort():[],[kind,groupBy,statuses,kindCards,projectPath,allTags,allAuthors]);
@@ -969,7 +984,7 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
       </div>
     </header>
 
-    <nav className="collections" aria-label="Card boxes">{(Object.keys(collectionLabels) as Collection[]).map(k => <button key={k} className={kind === k ? "active" : ""} onClick={() => { setKind(k); searchCards(""); selectFilter("All cards"); setSort(previous => k === "paper" || ["newest", "oldest", "author", "title"].includes(previous) ? previous : "title"); }}><span>{collectionLabels[k]}</span><em>{collectionCounts[k]}</em></button>)}</nav>
+    <nav className="collections" aria-label="Card boxes">{(Object.keys(collectionLabels) as Collection[]).map(k => <button key={k} className={kind === k ? "active" : ""} onClick={() => { setKind(k); searchCards(""); if (k === "paper") setGroupBy("status"); selectFilter(orderedCategoryTabs(categoryLists[k], categoryOrder[k])[0].filter); setSort("newest"); }}><span>{collectionLabels[k]}</span><em>{collectionCounts[k]}</em></button>)}</nav>
 
     <section className="controls">
       <label className="search"><span>⌕</span><input ref={searchRef} value={query} onChange={e=>searchCards(e.target.value)} placeholder="Search notes, authors, or keywords…"/>{query&&<button type="button" className="clear-search" aria-label="Clear search" onClick={()=>{searchCards("");searchRef.current?.focus()}}>×</button>}<kbd>⌘ K</kbd></label>
@@ -981,7 +996,7 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
     </section>
 
     {kind==="paper"&&<nav className="dividers organizer-tabs" aria-label="Choose organization">
-      {([['all','All cards'],['project','Topics'],['status','Categories'],['keyword','Keywords'],['author','Authors']] as const).map(([value,label])=><button key={value} className={groupBy===value?"active":""} onClick={()=>{setGroupBy(value);selectFilter("All cards");setProjectPath([]);setIntroExpanded(false)}}><span>{label}</span>{value==="all"&&<em>{visible.length}</em>}</button>)}
+      {([['all','All cards'],['project','Topics'],['status','Categories'],['keyword','Keywords'],['author','Authors']] as const).map(([value,label])=><button key={value} className={groupBy===value?"active":""} onClick={()=>{setGroupBy(value);selectFilter(value === "status" ? orderedCategoryTabs(categoryLists.paper, categoryOrder.paper)[0].filter : "All cards");setProjectPath([]);setIntroExpanded(false)}}><span>{label}</span>{value==="all"&&<em>{visible.length}</em>}</button>)}
     </nav>}
     {(kind !== "paper" || groupBy === "status") && <CategoryTabs collection={kind}
       categories={categoryLists[kind]} order={categoryOrder[kind]} selected={filter} total={matchingKindCards.length}
@@ -998,7 +1013,7 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
     {kind==="paper"&&(groupBy==="keyword"||groupBy==="author")&&<aside className="value-navigation-panel"><ValueNavigation key={groupBy} title={groupBy==="keyword"?"Keywords":"Authors"} values={groupValues} selected={filter} onSelect={selectFilter} count={groupCount} onEdit={groupBy==="keyword"?editCurrentTabs:undefined} onDropCard={groupBy==="keyword"?(id,value)=>{change(cs=>cs.map(card=>card.id===id?{...card,keywords:Array.from(new Set([...card.keywords,value]))}:card));selectFilter(value)}:undefined}/></aside>}
 
     <section className="deck-area">
-      <div className="deck-heading"><span>{visible.length} {visible.length===1?"card":"cards"} in this stack</span><button type="button" className={previewExpanded?"global-preview-toggle active":"global-preview-toggle"} onClick={()=>setPreviewExpanded(value=>!value)}>{previewExpanded?"✓ Expanded cards":"Expand all cards"}</button><span>Use ← → or click to flip</span></div>
+      <div className="deck-heading"><span>{visible.length} {visible.length===1?"card":"cards"} in this stack</span><button type="button" className={previewExpanded?"global-preview-toggle active":"global-preview-toggle"} onClick={()=>setPreviewExpanded(value=>!value)}>{previewExpanded?"✓ Expanded cards":"Expand all cards"}</button>{kind === "author" && currentItem && <button type="button" className="author-edit" onClick={() => openCard(currentItem.card)}>Read &amp; edit author ↗</button>}<span>Use ← → or click to flip</span></div>
       {currentItem ? <div className="deck-wrap">
         <button className="flip prev" aria-label="Previous card" disabled={boundedPosition===0} onClick={()=>setPosition(Math.max(0,boundedPosition-1))}>←</button>
         <div className="deck-shadow shadow-three"/><div className="deck-shadow shadow-two"/><div className="deck-shadow shadow-one"/>
@@ -1015,7 +1030,7 @@ export default function Home({initialCards,initialGroupBy="all"}:{initialCards?:
       <div className="deck-dots">{deckItems.slice(Math.max(0,boundedPosition-3),boundedPosition+4).map((item,index)=>{const itemPosition=Math.max(0,boundedPosition-3)+index;return <button key={item.card.id} className={itemPosition===boundedPosition?"active":""} onClick={()=>setPosition(itemPosition)} aria-label="Open page"/>})}</div>
     </section></div>
 
-    {open && <div className="modal-backdrop editor-backdrop" onKeyDownCapture={postponeAutosave} onPointerDownCapture={postponeAutosave} onWheelCapture={postponeAutosave} onClick={e=>{if(e.target===e.currentTarget)closeCard()}}><section key={open.id} className={open.kind === "note" ? "card-modal note-modal" : "card-modal"} role="dialog" aria-modal="true" aria-label={open.title}>
+    {open && <div className="modal-backdrop editor-backdrop" onKeyDownCapture={postponeAutosave} {...dismissEditorBackdrop} onPointerDownCapture={event => { postponeAutosave(); dismissEditorBackdrop.onPointerDownCapture(event); }} onWheelCapture={postponeAutosave}><section key={open.id} className={open.kind === "note" ? "card-modal note-modal" : "card-modal"} role="dialog" aria-modal="true" aria-label={open.title}>
       <div className="modal-top"><span className="catalog-label">{open.kind==="project"?"TOPIC":(open.kind||"paper").toUpperCase()} CARD{open.kind !== "note" && <> · {open.year || "UNDATED"}</>}</span><button aria-label="Close card" onClick={closeCard}>×</button></div>
       {(open.kind||"paper")==="paper"&&<CitationImporter onIdentify={fields=>patchOpen(Object.fromEntries(Object.entries(fields).filter(([,value])=>value)),true)}/>}
       {linkedBackId === open.id && <button type="button" className="linked-flip" onClick={flipLinkedToFront}>Flip to front</button>}

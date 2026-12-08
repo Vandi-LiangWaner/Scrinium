@@ -19,3 +19,4 @@
 @media (max-width: 620px) { .linked-card-dialog { padding: 10px; } .linked-card-dialog .linked-card-face { height: 400px; padding-left: 24px; } .linked-card-face footer { left: 24px; right: 24px; } }
 
 .card-thumbs > em { position: absolute; right: -7px; bottom: -6px; }
+.author-edit { border: 0; background: transparent; padding: 5px 8px; color: #874b34; font: inherit; font-weight: bold; cursor: pointer; }
