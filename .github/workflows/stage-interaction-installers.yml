@@ -16,11 +16,13 @@ jobs:
           - edition: Classic
             version: 3.2.7
             run: 48087167053
+            job: 147550696490
             commit: e84d241d5bef6c8080420b548b256e1d1f8ee89f
             release: 473882709
           - edition: Stacks
             version: 3.3.9
             run: 48087175413
+            job: 147550726823
             commit: 07c0bfe1d86ea7ef5f6d61e090128061e8b00f8b
             release: 473882742
     env:
@@ -30,14 +32,15 @@ jobs:
       VERSION: ${{ matrix.version }}
       COMMIT: ${{ matrix.commit }}
       BUILD_RUN: ${{ matrix.run }}
+      WINDOWS_JOB: ${{ matrix.job }}
       RELEASE_ID: ${{ matrix.release }}
     steps:
       - name: Verify exact successful build and draft
         run: |
           gh run view "$BUILD_RUN" --json headSha,status,conclusion |
             jq -e --arg commit "$COMMIT" '.headSha == $commit'
-          gh api "repos/$GH_REPO/actions/runs/$BUILD_RUN/jobs" |
-            jq -e '[.jobs[] | select(.name | contains("windows-latest"))] | length == 1 and all(.[]; .status == "completed" and .conclusion == "success")'
+          gh api "repos/$GH_REPO/actions/jobs/$WINDOWS_JOB" |
+            jq -e --arg run "$BUILD_RUN" '.run_id == ($run | tonumber) and .status == "completed" and .conclusion == "success" and (.name | contains("windows-latest"))'
           gh api "repos/$GH_REPO/releases/$RELEASE_ID" |
             jq -e --arg commit "$COMMIT" --arg tag "v$VERSION" '.target_commitish == $commit and .tag_name == $tag and .draft == true'
       - uses: actions/download-artifact@v4
@@ -93,4 +96,5 @@ jobs:
           gh api "repos/$GH_REPO/releases/$RELEASE_ID" |
             jq -e --arg commit "$COMMIT" '.draft == true and .target_commitish == $commit'
           gh release view "$TAG" --json url,isDraft,assets
+
 
